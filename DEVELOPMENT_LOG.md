@@ -109,3 +109,60 @@ python3 -m venv .venv
    A: I joined each station's cleaned `(city, state)` offline against the US Census Bureau's 2025 Gazetteer Places file during `load_fuel_prices`, adding deterministic suffix stripping and common prefix expansions (`St.`, `Ft.`, `N.`). That matched 6,245 of 6,626 unique US stations (94.2%) offline in less than a second. Because it uses city centroids rather than exact highway exits, rural stops can be offset by a few miles—which works cleanly with a 5-mile corridor, and could be upgraded later with an offline OpenStreetMap `motorway_junction` exit lookup.
 2. *Q: Why did you exclude Canadian stations and pick the lowest price for duplicate OPIS IDs?*
    A: The spec requires trips within the USA, and the 620 Canadian rows had a noticeably higher price distribution (median ~$4.45 vs ~$3.40 in the US), suggesting currency or unit differences. For the 568 US OPIS IDs appearing multiple times without timestamps, I kept `min`, `median`, `max`, and row count on every `Station` and defaulted to `min` as the most cost-effective interpretation—while making `PRICE_STRATEGY` configurable via CLI/env (`min`, `median`, `mean`).
+
+---
+
+## Step 3: Location Resolver, Contiguous-US Polygon Validation & Routing Service (2026-12-10, Dhaka)
+
+**Goal:** Resolve US `start` and `finish` inputs with zero external calls for `"City, ST"` and `"lat,lon"`, reject non-US locations accurately, and fetch driving routes in a single external call via OpenRouteService with OSRM fallback, SQLite caching, and failure cooldown. Serves requirements R1, R7, R10, and R11.
+
+**What was done:**
+- Created `fuelroute/services/exceptions.py` defining typed domain errors mapped cleanly to HTTP statuses (`400` `location_not_found`/`outside_usa`, `422` `route_not_found`/`no_feasible_fuel_plan`, `502` `routing_provider_error`, `503` `routing_provider_unavailable`).
+- Built `fuelroute/services/locations.py`:
+  - Direct `"lat,lon"` parser (0 external calls).
+  - Local `"City, ST"` and `"City, Full State Name"` lookup against SQLite `Place` (0 external calls), explicitly rejecting Canadian provinces and non-contiguous US states (`AK`, `HI`, territories).
+  - Ray-casting `is_in_contiguous_usa(lat, lon)` check using a contiguous-US + DC border polygon verified against border cities (Detroit, Buffalo, El Paso, Brownsville, Key West, San Diego) and foreign neighbors (Toronto, Windsor, Vancouver, Montreal, Tijuana, Juarez, Matamoros).
+  - Optional cached external geocoder fallback (`GeocodeCache` -> HeiGIT Pelias `/pelias/v1/search` or Nominatim, restricted to USA).
+- Built `fuelroute/services/routing.py`:
+  - `OpenRouteServiceProvider` (Directions V2 GeoJSON via `https://api.heigit.org/openrouteservice`) and `OSRMProvider` (FOSSGIS public OSRM fallback).
+  - Provider-agnostic SQLite `RouteCache` keyed by 4-decimal-place rounded `(start, finish)` coordinates (~11 m) with TTL expiration and a 1,000-row cap, plus a cache-backed `ORS_COOLDOWN_SECONDS` cooldown on ORS failures/rate limits.
+
+**Why this approach:**
+- Resolving `"City, ST"` locally eliminates 2 external geocoding calls per request, leaving exactly **1 external Directions API call** on uncached routes and **0** on cached repeats (including when opening the Leaflet map page).
+- Using a border polygon instead of a rectangular bounding box prevents accepting Canadian/Mexican border cities (e.g., Toronto `43.65, -79.38` sits inside a US bounding rectangle).
+- Keying `RouteCache` by rounded coordinates without provider name ensures that after an ORS -> OSRM fallback, subsequent repeat or map requests still hit the cache with 0 external calls.
+
+**Alternatives considered:**
+- *Single rectangular US lat/lon bounding box:* Rejected because it falsely passes Toronto, Windsor, Ottawa, and northern Mexican cities.
+- *Django `LocMemCache` for routes:* Rejected because dev-server reloads or multi-worker WSGI processes evict routes and trigger redundant external API calls when rendering the map URL.
+
+**Trade-offs:**
+- Gained zero-call local city resolution, accurate US border checks, persistent cross-reload caching, and resilient ORS -> OSRM failover.
+- Gave up street-address resolution without external calls (street addresses fall back once to cached Pelias/Nominatim, still within the 2–3 call acceptable ceiling).
+
+**Commands run:**
+```bash
+.venv/bin/python manage.py shell -c '...' # verified polygon on 16 US + 12 non-US border cities and 31,331 DB places
+.venv/bin/python manage.py shell -c '...' # verified live ORS route fetch + SQLite RouteCache hit
+```
+
+**Code explained:**
+- `_point_in_polygon` in `fuelroute/services/locations.py`: Standard ray-casting algorithm that counts edge crossings from `(lon, lat)` to `+infinity`. Ocean edges include a modest offshore margin so coastal towns pass, while northern and southern land borders hug the US–Canada and US–Mexico lines closely.
+- `get_cached_or_fetch_route` in `fuelroute/services/routing.py`: Short-circuits identical start/finish locally (0 calls), checks `RouteCache`, tries ORS unless the ORS cooldown flag is active, records cooldown and falls back once to OSRM on upstream timeout/429/5xx, and stores the route with TTL pruning.
+
+**Problems hit and fixes:**
+- *Problem 1:* Initial live test against `https://api.openrouteservice.org` returned **HTTP 410 Gone** (`api.openrouteservice.org` was deprecated in favor of `api.heigit.org` as of 2026-11-24). Also, our initial `400 <= status < 500` branch misclassified `410` as `RouteNotFoundError` instead of triggering OSRM fallback.
+- *Fix 1:* Verified and updated defaults in `.env`, `.env.example`, and `settings.py` to `ORS_BASE_URL=https://api.heigit.org/openrouteservice` and `ORS_GEOCODE_URL=https://api.heigit.org/pelias/v1/search` (both confirmed HTTP 200 live), and reclassified `408`/`410`/`429` as `RoutingProviderUnavailableError` so OSRM fallback activates automatically.
+- *Problem 2:* Initial polygon vertices clipped Detroit (`42.3314, -83.0458`) and Brownsville (`25.9017, -97.4975`) and ~300 coastal towns.
+- *Fix 2:* Refined Detroit River / Rio Grande vertices and widened open-ocean coastal margins; verified 0 false negatives across 16 major/border US cities, 0 false positives across 12 foreign/non-contiguous cities, and 99.35% coverage of all 31,331 DB places.
+
+**Result / evidence:**
+- Live ORS check (`Dallas, TX -> Houston, TX`):
+  - Call 1: `openrouteservice`, `238.70 mi`, `3.79 hr`, `1,450` polyline points, `cached=False`, `external_calls=1`.
+  - Call 2: `openrouteservice`, `238.70 mi`, `cached=True`, `external_calls=0`.
+
+**Interview questions this step could prompt:**
+1. *Q: How do you guarantee at most one external routing API call per uncached request and zero on repeats?*
+   A: Standard `"City, ST"` inputs resolve locally from our SQLite `Place` table loaded from the US Census Gazetteer, and `"lat,lon"` inputs parse directly—both taking zero external calls. That leaves a single Directions API call to OpenRouteService (or OSRM fallback) for an uncached route. We then store the GeoJSON polyline, distance, and duration in SQLite `RouteCache` keyed by 4-decimal-place rounded coordinates, so both repeated API calls and the Leaflet map view hit the cache with zero external calls.
+2. *Q: What happens if OpenRouteService goes down or hits its 40 req/min rate limit?*
+   A: The provider wrapper enforces a 3-second connect / 8-second read timeout and maps `429`, `408`, `410`, timeouts, and `5xx` errors to `RoutingProviderUnavailableError`. When that happens, `RouteService` sets a short 60-second cooldown flag in Django's cache and falls back once to the public FOSSGIS OSRM server. During the cooldown window, subsequent uncached requests route straight to OSRM in one call instead of waiting on a failing primary provider.
