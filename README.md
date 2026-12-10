@@ -6,11 +6,27 @@ A Django 6.1 + Django REST Framework API that plans US driving routes and select
 
 ## Quick Start (< 5 Minutes)
 
-### Prerequisites
-- Python 3.12+ (tested on Python 3.14.3)
-- Git
+### Option A: Docker Compose (Recommended — One Command)
+Requires Docker + Docker Compose. Migrations, offline US Census places (31,331 rows), and OPIS fuel prices (6,626 US stations) bootstrap automatically on first start and persist in a named volume.
 
-### Setup & Run
+```bash
+git clone https://github.com/ameek/spotter-fuel-route-api.git
+cd spotter-fuel-route-api
+
+# Optional: copy .env.example to .env and add ORS_API_KEY (free key from https://account.heigit.org/).
+# If omitted or left empty, the API automatically falls back to public FOSSGIS OSRM (no key needed).
+cp .env.example .env
+
+docker compose up --build
+```
+The API is served via Gunicorn at **`http://localhost:8000`** (`GET /api/v1/health/`). To run tests inside Docker:
+```bash
+docker compose run --rm --entrypoint "" api python manage.py test -v 2
+```
+
+### Option B: Local Python Virtual Environment
+Requires Python 3.12+ (tested on Python 3.14.3).
+
 ```bash
 git clone https://github.com/ameek/spotter-fuel-route-api.git
 cd spotter-fuel-route-api
@@ -20,8 +36,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 cp .env.example .env
-# Optional: set ORS_API_KEY in .env (free key from https://account.heigit.org/).
-# If left empty, the API automatically falls back to public FOSSGIS OSRM (no key needed).
+# Optional: set ORS_API_KEY in .env (or leave empty to use public FOSSGIS OSRM fallback).
 
 python manage.py migrate
 python manage.py load_us_places
