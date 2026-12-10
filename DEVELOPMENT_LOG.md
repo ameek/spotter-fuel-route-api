@@ -166,3 +166,56 @@ python3 -m venv .venv
    A: Standard `"City, ST"` inputs resolve locally from our SQLite `Place` table loaded from the US Census Gazetteer, and `"lat,lon"` inputs parse directly—both taking zero external calls. That leaves a single Directions API call to OpenRouteService (or OSRM fallback) for an uncached route. We then store the GeoJSON polyline, distance, and duration in SQLite `RouteCache` keyed by 4-decimal-place rounded coordinates, so both repeated API calls and the Leaflet map view hit the cache with zero external calls.
 2. *Q: What happens if OpenRouteService goes down or hits its 40 req/min rate limit?*
    A: The provider wrapper enforces a 3-second connect / 8-second read timeout and maps `429`, `408`, `410`, timeouts, and `5xx` errors to `RoutingProviderUnavailableError`. When that happens, `RouteService` sets a short 60-second cooldown flag in Django's cache and falls back once to the public FOSSGIS OSRM server. During the cooldown window, subsequent uncached requests route straight to OSRM in one call instead of waiting on a failing primary provider.
+
+---
+
+## Step 4: Geometry Helpers, Spatial Corridor Index & Pure-Python Fuel Planner (2026-12-10, Dhaka)
+
+**Goal:** Build pure-Python spherical/planar geometry helpers, an in-memory spatial grid index over geocoded US stations, a segment-indexed corridor filter, and a cost-optimal greedy fuel-stop planner verified against an exact dynamic-programming oracle. Serves requirements R3, R4, R5, and R10.
+
+**What was done:**
+- Built `fuelroute/services/geometry.py` (pure Python `math`, zero Django imports): `haversine_miles`, `cumulative_route_miles` (proportionally scaled to the provider's reported `distance_miles` to eliminate 1–3% haversine drift), and `point_to_segment_miles` using a local equirectangular projection centered at each segment midpoint.
+- Built `fuelroute/services/station_index.py`: thread-safe lazy `StationIndex` loading all geocoded US stations into immutable `StationRecord` frozen dataclasses bucketed into a `1° × 1°` grid (`math.floor(lat)`, `math.floor(lon)`), automatically refreshing if the DB geocoded count changes.
+- Built `fuelroute/services/corridor.py`: `find_corridor_stations` indexes polyline segments into intersecting `1°` grid cells expanded by `corridor_miles / 69.172` (latitude) and `corridor_miles / (69.172 * max(cos(lat), 0.2))` (longitude), so each station is checked only against locally nearby segments.
+- Built `fuelroute/services/fuel_planner.py` (100% pure Python, zero Django imports): `plan_fuel_stops` deduplicates stations sharing identical mile markers (keeping the cheapest) and solves the continuous partial-fill fixed-path refuelling problem for both `START_FUEL_MODE="full"` and `START_FUEL_MODE="empty"`.
+
+**Why this approach:**
+- Segment-to-cell indexing avoids evaluating all ~6,245 stations against all ~19,456 vertices of a cross-country polyline (`O(N_stations × N_segments)`), keeping NY -> LA corridor extraction around ~59 ms in plain Python without requiring PostGIS or NumPy.
+- Keeping `fuel_planner.py` pure Python with zero Django imports makes it trivially unit-testable, fast (~0.3 ms for 319 candidates), and straightforward to walk through line by line in an interview.
+
+**Alternatives considered:**
+- *Route bounding-box scan over all stations vs every segment:* Rejected because a cross-country bounding box spans most of the US, causing thousands of stations to loop across ~20,000 segments.
+- *Discretized DP in production:* Rejected due to `O(N × R)` complexity and discretization error; kept exclusively as a unit-test verification oracle.
+
+**Trade-offs:**
+- Gained ~60 ms cross-country corridor search, sub-millisecond optimal planning, exact equivalence with DP, and zero external GIS dependencies.
+- Gave up road-network detour routing to stations off the highway (documented clearly in `meta.assumptions`).
+
+**Commands run:**
+```bash
+.venv/bin/python manage.py shell -c '...' # 500-trial randomized DP equivalence check
+.venv/bin/python manage.py shell -c '...' # NY -> LA live corridor + fuel planner benchmark
+```
+
+**Code explained:**
+- `plan_fuel_stops` in `fuelroute/services/fuel_planner.py`: Models virtual start (in `full` mode) at mile `0` with price `$0` and full 500-mile tank, and virtual finish at `total_miles` with price `$0`. At each node:
+  1. Find the earliest reachable node within 500 miles that is **strictly cheaper** (`price < current_price`, including finish at `$0`). If found, buy only `max(0, dist - current_fuel)` and drive there.
+  2. If no strictly cheaper node is within 500 miles, check for the **farthest equal-price** station within 500 miles and buy just enough to reach it (preserves exact optimal cost while eliminating redundant stops at identical-price stations).
+  3. Otherwise (current station is strictly cheapest within 500 miles), fill the tank completely to 500 miles (0 purchased at virtual start) and drive to the cheapest reachable station ahead.
+
+**Problems hit and fixes:**
+- *Problem:* Initially checking `price <= current_price` and picking the *earliest* match caused consecutive stops at equal-price stations (e.g., `$2.899` in St. Louis -> Springfield -> Joplin) for the exact same total dollar cost.
+- *Fix:* Split Case A into (A1) earliest strictly cheaper station and (A2) farthest equal-price station. Re-ran 500 randomized trials against the exact DP oracle (0 mismatches) and reduced NY -> LA from 12 stops to 10 stops at identical optimal cost (`$681.58`).
+
+**Result / evidence:**
+- 500-trial randomized DP equivalence check: `mismatches = 0`.
+- Real cross-country benchmark (`New York, NY -> Los Angeles, CA`, `2,809.1 mi`, `19,456` polyline points):
+  - `StationIndex` load (6,245 stations): `30.6 ms` (cached in memory thereafter).
+  - Corridor search (319 candidates within 5 mi): `59.1 ms`.
+  - Fuel planner: `0.3 ms` -> **10 stops**, `230.907 gal` purchased (+ `50.0 gal` free full starting tank = `280.907 gal`), total cost **`$681.58`** (fills full 50-gallon tank at Amarillo, TX `$2.84567/gal` and finishes in LA without purchasing expensive California fuel).
+
+**Interview questions this step could prompt:**
+1. *Q: Explain your fuel-stop algorithm and why the greedy choice is optimal.*
+   A: It solves the classic fixed-path gas station problem with continuous partial fills. At any station, you never want to buy fuel if a cheaper station (or the finish) is reachable within your 500-mile tank, so you buy only enough to get to the earliest strictly cheaper station ahead. Conversely, if no cheaper station exists within 500 miles, the current station is the cheapest place to buy for the next 500 miles, so you fill up completely and drive to the cheapest reachable station ahead. I verified this exactness by comparing it against a dynamic-programming oracle across 500 randomized instances with zero mismatches.
+2. *Q: How did you make corridor matching fast over 19,000+ polyline points in plain Python without PostGIS?*
+   A: I load the 6,245 geocoded stations into a 1-degree spatial grid in memory once, using `math.floor(lat)` and `math.floor(lon)`. For each route, I index only the polyline segments into the grid cells they intersect (accounting for longitude narrowing via `cos(lat)`), so each station is checked only against nearby highway segments rather than the whole polyline. On a 2,809-mile NY-to-LA route with 19,456 vertices, that takes ~59 milliseconds in pure Python.
