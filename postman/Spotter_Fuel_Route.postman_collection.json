@@ -1,0 +1,187 @@
+{
+  "info": {
+    "_postman_id": "a64f8a1e-8f55-4b11-94c8-2f6d9d104e21",
+    "name": "Spotter Fuel-Optimized Route API",
+    "description": "Demo requests for the Spotter Backend Django Engineer fuel-optimized route API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/health/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "health", ""]
+        }
+      }
+    },
+    {
+      "name": "2. Route Plan — Short Trip (Dallas to Houston, 0 stops)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Dallas, TX\",\n  \"finish\": \"Houston, TX\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    },
+    {
+      "name": "3. Route Plan — Medium Trip (Chicago to Denver)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Denver, CO\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    },
+    {
+      "name": "4. Route Plan — Cross-Country (New York to Los Angeles)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"New York, NY\",\n  \"finish\": \"Los Angeles, CA\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    },
+    {
+      "name": "5. Route Plan — GET Query Params (Cached Hit)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/?start=New%20York,%20NY&finish=Los%20Angeles,%20CA",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""],
+          "query": [
+            { "key": "start", "value": "New York, NY" },
+            { "key": "finish", "value": "Los Angeles, CA" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Route Plan — Coordinate Input (lat,lon)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"32.7767,-96.7970\",\n  \"finish\": \"29.7604,-95.3698\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    },
+    {
+      "name": "7. Interactive Leaflet Map (Open in Browser)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/map/?start=New%20York,%20NY&finish=Los%20Angeles,%20CA",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", "map", ""],
+          "query": [
+            { "key": "start", "value": "New York, NY" },
+            { "key": "finish", "value": "Los Angeles, CA" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Error — Missing Finish Field (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"New York, NY\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    },
+    {
+      "name": "9. Error — Outside USA (Toronto, ON -> 400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"New York, NY\",\n  \"finish\": \"Toronto, ON\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route-plan/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route-plan", ""]
+        }
+      }
+    }
+  ]
+}
