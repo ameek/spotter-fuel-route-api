@@ -139,7 +139,14 @@ FUEL_ROUTE_CONFIG = {
     "ROUTING_FALLBACK_OSRM": _env_bool("ROUTING_FALLBACK_OSRM", True),
     "ORS_API_KEY": os.environ.get("ORS_API_KEY", "").strip(),
     "ORS_BASE_URL": (
-        os.environ.get("ORS_BASE_URL", "https://api.openrouteservice.org").strip().rstrip("/")
+        os.environ.get("ORS_BASE_URL", "https://api.heigit.org/openrouteservice")
+        .strip()
+        .rstrip("/")
+    ),
+    "ORS_GEOCODE_URL": (
+        os.environ.get("ORS_GEOCODE_URL", "https://api.heigit.org/pelias/v1/search")
+        .strip()
+        .rstrip("/")
     ),
     "OSRM_BASE_URL": (
         os.environ.get("OSRM_BASE_URL", "https://routing.openstreetmap.de/routed-car")
