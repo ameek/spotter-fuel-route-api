@@ -273,3 +273,56 @@ python3 -m venv .venv
    A: `RouteMapView` calls the exact same `build_route_plan` service as `RoutePlanView`, which checks our persistent SQLite `RouteCache` keyed by 4-decimal-place rounded `(start, finish)` coordinates. Since the JSON request just cached the route polyline, opening `map_url` in a browser hits `RouteCache` directly and renders in ~65 ms with zero outbound HTTP calls.
 2. *Q: How did you prevent XSS vulnerabilities on the Leaflet map page?*
    A: Instead of interpolating JSON or station names into inline script or HTML strings, the template embeds `route_data` using Django's built-in `json_script` filter (which escapes `</script>` and HTML control characters) and constructs every popup and sidebar list item via `document.createElement` and `textContent`.
+
+---
+
+## Step 6: Automated Test Suite & Live HTTP Smoke Verification (2026-12-10, Dhaka)
+
+**Goal:** Build comprehensive unit and mocked API tests covering CSV cleaning, geometry, spatial corridor indexing, exact DP fuel-planner equivalence, naive baseline comparison, error codes, caching, ORS cooldown failover, and Leaflet XSS safety, then verify live HTTP endpoints. Serves requirements R1–R11.
+
+**What was done:**
+- Removed the empty scaffold `fuelroute/tests.py` and added 4 focused test modules under `tests/`:
+  - `tests/test_csv_loader.py` (5 tests): whitespace/mojibake cleaning, Census suffix priority, prefix expansions, Canada exclusion, OPIS ID deduplication (`min`/`median`/`mean`), and management command idempotency.
+  - `tests/test_geometry_and_corridor.py` (5 tests): haversine NY–LA check, point-to-segment distance & endpoint clamping, cumulative mile normalization, corridor inclusion (2 mi) vs exclusion (8 mi), and contiguous-US polygon validation against 8 US and 10 foreign/non-contiguous points.
+  - `tests/test_fuel_planner.py` (10 tests): short trip <= 500 mi, zero-distance trip, 1,200-mile gap invariant, skip-expensive-for-cheaper, fill-before-expensive-stretch, co-located/equal-price deduplication, `empty` start mode, infeasible gap error, **100-trial randomized DP equivalence check**, and superiority over a naive "refuel at every station" baseline.
+  - `tests/test_api.py` (7 tests): mocked `APITestCase` verifying `health/`, short POST, multi-stop POST/GET/Map sharing exactly 1 external call across 3 requests, XSS escaping in `map.html`, `400` (`invalid_input`, `outside_usa`, `location_not_found`), `422` (`no_feasible_fuel_plan`), ORS -> OSRM failover + cooldown, and `502`/`503` provider failures.
+- Ran live `runserver` + `curl` HTTP smoke checks across health, short trip, cross-country trip, map view, and `400` error cases.
+
+**Why this approach:**
+- Mocking the routing provider in `tests/test_api.py` makes the entire 27-test suite deterministic, offline-safe, and fast (0.11 s), while separate live `curl` checks validate real OpenRouteService JSON parsing and real HTTP latency.
+- Including both a 100-trial exact DP oracle and a naive baseline test directly proves optimality rather than only asserting non-empty output.
+
+**Alternatives considered:**
+- *Live network calls inside Django unit tests:* Rejected because unit tests would flake on network issues, consume ORS quota, and fail in offline CI environments.
+
+**Trade-offs:**
+- Gained 0.11-second deterministic test execution covering all critical invariants and error mappings.
+- Requires separate manual/live smoke checks whenever upstream provider API URLs or payloads change (which already proved valuable in Step 3 when catching HeiGIT's `410 Gone` domain migration).
+
+**Commands run:**
+```bash
+rm -f fuelroute/tests.py
+.venv/bin/python manage.py test -v 2
+# Live runserver + curl smoke checks on 127.0.0.1:8019
+```
+
+**Code explained:**
+- `_exact_dp_cost` in `tests/test_fuel_planner.py`: Evaluates minimum cost over `(station_index, integer_fuel_miles)` states in `0..500`. Comparing `plan_fuel_stops` against `_exact_dp_cost` across 100 random instances with repeated equal prices guarantees both feasibility detection and optimal cost match exact dynamic programming.
+- `test_long_trip_caches_across_post_get_and_map_with_single_external_call` in `tests/test_api.py`: Sends `POST /api/v1/route-plan/`, `GET /api/v1/route-plan/`, and `GET /api/v1/route-plan/map/` in sequence, asserting `mock_ors.call_count == 1` and verifying `<script>FUEL</script>` inside a station name is escaped by `json_script`.
+
+**Problems hit and fixes:**
+- None; all 27 automated tests and all 6 live HTTP smoke checks passed on the first run.
+
+**Result / evidence:**
+- `Ran 27 tests in 0.109s — OK`.
+- Live HTTP smoke checks (`127.0.0.1:8019`):
+  - `GET /api/v1/health/` -> `200 OK` (`6,626` stations, `6,245` geocoded, `31,331` places).
+  - `POST /api/v1/route-plan/` (`Dallas, TX -> Houston, TX`) -> `200 OK`, `238.7 mi`, `0 stops`, `$0.00`, `cached=True`, `calls=0`, `7.21 ms`.
+  - `POST /api/v1/route-plan/` (`New York, NY -> Los Angeles, CA`) -> `200 OK`, `2,809.08 mi`, `10 stops`, `$681.58`, `cached=True`, `calls=0`, `100.43 ms` (cold `StationIndex` load on fresh process; `85.7 ms` for subsequent `GET /api/v1/route-plan/map/`).
+  - `POST` with `Toronto, ON` -> `400 outside_usa`; missing `finish` -> `400 invalid_input`.
+
+**Interview questions this step could prompt:**
+1. *Q: How did you verify your fuel-stop planner is actually cost-optimal rather than just returning valid stops?*
+   A: I wrote an exact dynamic-programming solver over `(station_index, fuel_remaining_miles)` states in `tests/test_fuel_planner.py` and ran 100 randomized test instances (including frequent equal prices and infeasible gaps) asserting that our greedy algorithm matches the exact DP minimum cost and infeasibility decisions every time. I also added a comparison test proving it beats a naive "refuel at every reachable station" heuristic.
+2. *Q: How do you test external provider failures and caching without hitting OpenRouteService during `manage.py test`?*
+   A: In `tests/test_api.py`, I patch `OpenRouteServiceProvider.get_route` and `OSRMProvider.get_route` with realistic `RouteResult` fixtures and verify exact `call_count` across `POST`, `GET`, and `map/` requests (`call_count == 1`), ORS-to-OSRM failover + cooldown behavior, and `502`/`503` error payloads.
