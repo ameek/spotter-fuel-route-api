@@ -2,6 +2,11 @@
 
 All notable changes to this project follow Conventional Commits and Git Flow.
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Docker & Docker Compose Support (#8):** Added `Dockerfile` (Python 3.13-slim, non-root `appuser`, Gunicorn 25.3, built-in healthcheck), `.dockerignore`, `docker-entrypoint.sh` (auto-runs migrations and seeds offline US places & OPIS fuel prices on first boot), `docker-compose.yml` with persistent `spotter_sqlite` volume, `DJANGO_DB_PATH` support in `settings.py`, and one-command Docker quickstart in `README.md`.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
