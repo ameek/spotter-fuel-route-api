@@ -1,0 +1,28 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment secrets
+.env
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local SQLite database
+db.sqlite3
+db.sqlite3-journal
+
+# Local-only planning notes & duplicate root CSV
+SPOTTER_ASSESSMENT_PLAN.md
+/fuel-prices-for-be-assessment.csv
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
