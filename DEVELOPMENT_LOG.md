@@ -367,6 +367,51 @@ rm -f fuelroute/tests.py
 
 ---
 
+## Step 8: Docker & Docker Compose Packaging with Auto-Bootstrap (2026-12-10, Dhaka)
+
+**Goal:** Package the application for one-command Docker Compose execution (`docker compose up --build`) running Gunicorn as a non-root user with persistent SQLite storage and automatic first-boot migrations/data seeding. Serves requirements R10 and R13.
+
+**What was done:**
+- Added `gunicorn==25.3.0` to `requirements.txt` and added optional `DJANGO_DB_PATH` support in `spotter_fuel/settings.py` so SQLite persists inside a named Docker volume (`/app/var/db.sqlite3`).
+- Created `Dockerfile` (`python:3.13-slim`, non-root `appuser`, `HOME=/tmp`, built-in `HEALTHCHECK` hitting `/api/v1/health/`), `.dockerignore`, `docker-entrypoint.sh` (auto-runs `migrate`, `load_us_places`, and `load_fuel_prices` when tables are empty), and `docker-compose.yml`.
+- Updated `README.md` with Docker Compose as Option A (one-command quick start) alongside local venv setup.
+
+**Why this approach:**
+- Reviewers can clone the repository and run `docker compose up --build` without installing a matching local Python version or manually running management commands, while keeping cached routes persistent across container restarts via the `spotter_sqlite` named volume.
+- Running Gunicorn (`--workers 2 --threads 4`) as a non-root user (`appuser`) mirrors production hygiene rather than running `manage.py runserver` as root.
+
+**Alternatives considered:**
+- *Baking pre-built `db.sqlite3` into the image layer:* Rejected because committing or baking mutable SQLite files prevents clean schema migrations and bloats image layers; first-boot seeding in `docker-entrypoint.sh` takes ~2 seconds and persists in a volume.
+
+**Trade-offs:**
+- Gained zero-setup reviewer onboarding and isolated reproducible runtime.
+- Slightly longer first container start (~2 s) while loading 31,331 places and 6,626 stations into the fresh volume.
+
+**Commands run:**
+```bash
+docker compose build
+docker compose up -d
+curl -s http://127.0.0.1:8000/api/v1/health/
+docker compose run --rm --entrypoint "" api python manage.py test -v 1
+docker compose down -v
+```
+
+**Code explained:**
+- `docker-entrypoint.sh`: Invokes `python -c "import os, django; ...; django.setup()"` instead of `manage.py shell -c` so Django 6.1's automatic shell import banner does not pollute stdout checks when verifying whether `Place` and `Station` tables need seeding.
+
+**Problems hit and fixes:**
+- *Problem:* Gunicorn 25.3.0 logged `[ERROR] Control server error: [Errno 13] Permission denied: '/nonexistent'` because `adduser --system` assigns `/nonexistent` as `$HOME`.
+- *Fix:* Set `ENV HOME=/tmp` in `Dockerfile`, eliminating the control-socket permission error cleanly.
+
+**Result / evidence:**
+- Clean `docker compose up -d` auto-loaded `31,331` places and `6,245 / 6,626 (94.2%)` geocoded stations, returned `200 OK` on `/api/v1/health/` and `POST /api/v1/route-plan/` (`Dallas, TX -> Houston, TX`, `238.7 mi`, `calls=1`), and passed all **27 tests in 0.106s** inside the container.
+
+**Interview questions this step could prompt:**
+1. *Q: Why use a shared SQLite `RouteCache` volume with multi-worker Gunicorn instead of Django's `LocMemCache`?*
+   A: With `--workers 2`, `LocMemCache` is isolated per worker process—so Worker 1 caching `POST /api/v1/route-plan/` would still cause a cache miss and redundant external API call if Worker 2 handled `GET /api/v1/route-plan/map/`. Persisting `RouteCache` in SQLite on the shared volume guarantees both workers share cached routes with zero extra external calls.
+
+---
+
 ## System-Design Talking Points
 
 ### 1. Architecture & Component Responsibilities

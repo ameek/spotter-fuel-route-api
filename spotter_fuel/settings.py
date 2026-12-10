@@ -82,10 +82,13 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "spotter_fuel.wsgi.application"
 
+_db_path = Path(os.environ.get("DJANGO_DB_PATH", str(BASE_DIR / "db.sqlite3")))
+_db_path.parent.mkdir(parents=True, exist_ok=True)
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": _db_path,
     }
 }
 
