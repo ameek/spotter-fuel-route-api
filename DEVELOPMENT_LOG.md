@@ -219,3 +219,57 @@ python3 -m venv .venv
    A: It solves the classic fixed-path gas station problem with continuous partial fills. At any station, you never want to buy fuel if a cheaper station (or the finish) is reachable within your 500-mile tank, so you buy only enough to get to the earliest strictly cheaper station ahead. Conversely, if no cheaper station exists within 500 miles, the current station is the cheapest place to buy for the next 500 miles, so you fill up completely and drive to the cheapest reachable station ahead. I verified this exactness by comparing it against a dynamic-programming oracle across 500 randomized instances with zero mismatches.
 2. *Q: How did you make corridor matching fast over 19,000+ polyline points in plain Python without PostGIS?*
    A: I load the 6,245 geocoded stations into a 1-degree spatial grid in memory once, using `math.floor(lat)` and `math.floor(lon)`. For each route, I index only the polyline segments into the grid cells they intersect (accounting for longitude narrowing via `cos(lat)`), so each station is checked only against nearby highway segments rather than the whole polyline. On a 2,809-mile NY-to-LA route with 19,456 vertices, that takes ~59 milliseconds in pure Python.
+
+---
+
+## Step 5: Shared Orchestration, DRF API Endpoints & Leaflet Map View (2026-12-10, Dhaka)
+
+**Goal:** Wire the full resolve -> route -> corridor -> fuel-plan pipeline into `POST`/`GET /api/v1/route-plan/`, `GET /api/v1/route-plan/map/`, and `GET /api/v1/health/`, with DRF throttling, structured error payloads, stage timing logs, and an XSS-safe Leaflet HTML map. Serves requirements R1, R2, R10, and R11.
+
+**What was done:**
+- Created `fuelroute/services/planner.py` exposing a single shared `build_route_plan(start_input, finish_input)` orchestrator used by both JSON and map views, logging per-stage timings (`resolve`, `route`, `corridor`, `plan`, `total`) and generating explicit `meta.assumptions`.
+- Created `fuelroute/serializers.py` (`RoutePlanRequestSerializer`) validating non-empty trimmed `start` and `finish` inputs (max 200 chars).
+- Created `fuelroute/views.py` and `fuelroute/urls.py`:
+  - `RoutePlanView` (`POST` + `GET /api/v1/route-plan/`): validates input, calls `build_route_plan`, attaches absolute `map_url`, and maps `FuelRouteError` subclasses cleanly to HTTP `400`, `422`, `502`, or `503`.
+  - `RouteMapView` (`GET /api/v1/route-plan/map/`): DRF `APIView` with `TemplateHTMLRenderer` and inherited `AnonRateThrottle`, reusing cached routes (`external_api_calls == 0`).
+  - `HealthView` (`GET /api/v1/health/`): unthrottled operational check returning DB counts and active routing provider configuration (without exposing secrets).
+- Created `fuelroute/templates/fuelroute/map.html`: responsive sidebar + Leaflet 1.9.4 map over OpenStreetMap tiles (`© OpenStreetMap contributors`), green start marker, red finish marker, clickable numbered fuel-stop markers with popups, and safe `json_script` + DOM `textContent` rendering.
+
+**Why this approach:**
+- Extracting `build_route_plan` prevents drift between the JSON endpoint and the HTML map endpoint and guarantees both benefit identically from SQLite `RouteCache` and DRF throttling.
+- Using Django's `json_script` template filter paired with `document.createElement` + `textContent` in `map.html` eliminates XSS vectors from station names or query parameters.
+- Skipping `find_corridor_stations` when `START_FUEL_MODE="full"` and `distance_miles <= max_range_miles` shaves ~20–60 ms off short trips.
+
+**Alternatives considered:**
+- *Plain Django `View` for `RouteMapView`:* Rejected because bypassing DRF would leave `/api/v1/route-plan/map/` unprotected by `AnonRateThrottle`.
+- *String-interpolated HTML popups in Leaflet:* Rejected due to XSS risk if any upstream geocoder label or station name contains HTML characters.
+
+**Trade-offs:**
+- Gained DRY orchestration, consistent throttling, XSS-safe map rendering, and sub-70 ms cached cross-country responses.
+- Gave up server-side PNG map snapshots (the browser loads OpenStreetMap tiles directly via Leaflet).
+
+**Commands run:**
+```bash
+.venv/bin/python manage.py check
+.venv/bin/python manage.py shell -c '...' # smoke-tested health, Dallas->Houston, Chicago->Denver, NY->LA, and Leaflet map view
+```
+
+**Code explained:**
+- `build_route_plan` in `fuelroute/services/planner.py`: Runs the 4 stages sequentially with `time.perf_counter()` instrumentation, short-circuits corridor scanning when a full starting tank already covers the entire trip, and returns a single JSON-serializable dict consumed by both `RoutePlanView` and `RouteMapView`.
+- `buildTextPopup` in `fuelroute/templates/fuelroute/map.html`: Builds popup DOM nodes via `textContent` rather than raw HTML concatenation, and converts GeoJSON `[lon, lat]` coordinates to Leaflet's `[lat, lon]` order before calling `map.fitBounds`.
+
+**Problems hit and fixes:**
+- None during Step 5; all three routes and the Leaflet map rendered cleanly on first pass.
+
+**Result / evidence:**
+- `GET /api/v1/health/` -> `200` (`stations_total=6626`, `stations_geocoded=6245`, `places_total=31331`).
+- `POST /api/v1/route-plan/` (`Dallas, TX -> Houston, TX`, `238.7 mi`) -> `200`, `0 stops`, `$0.00`, `cached=True`, `external_api_calls=0`, `processing_ms=2.57`.
+- `POST /api/v1/route-plan/` (`Chicago, IL -> Denver, CO`, `1000.74 mi`) -> `200`, `2 stops`, `$145.33`, `cached=False`, `external_api_calls=1`, `corridor=48.1 ms`, `plan=0.2 ms`.
+- `POST /api/v1/route-plan/` (`New York, NY -> Los Angeles, CA`, `2809.08 mi`) -> `200`, `10 stops`, `$681.58`, `cached=True`, `external_api_calls=0`, `processing_ms=64.8`.
+- `GET /api/v1/route-plan/map/?start=New%20York,%20NY&finish=Los%20Angeles,%20CA` -> `200` HTML with Leaflet + `route-plan-data`, `external_api_calls=0`, `processing_ms=66.7`.
+
+**Interview questions this step could prompt:**
+1. *Q: Why does opening `map_url` make zero extra external routing calls?*
+   A: `RouteMapView` calls the exact same `build_route_plan` service as `RoutePlanView`, which checks our persistent SQLite `RouteCache` keyed by 4-decimal-place rounded `(start, finish)` coordinates. Since the JSON request just cached the route polyline, opening `map_url` in a browser hits `RouteCache` directly and renders in ~65 ms with zero outbound HTTP calls.
+2. *Q: How did you prevent XSS vulnerabilities on the Leaflet map page?*
+   A: Instead of interpolating JSON or station names into inline script or HTML strings, the template embeds `route_data` using Django's built-in `json_script` filter (which escapes `</script>` and HTML control characters) and constructs every popup and sidebar list item via `document.createElement` and `textContent`.
