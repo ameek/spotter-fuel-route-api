@@ -2,6 +2,11 @@
 
 All notable changes to this project follow Conventional Commits and Git Flow.
 
+## [1.2.0] - 2026-12-13
+
+### Added
+- **OpenAPI 3.0 & Swagger UI (#9):** Integrated `drf-spectacular==0.30.0` with annotated request/response schemas and preset examples, exposing `/api/schema/`, `/api/docs/` (Swagger UI), and `/api/redoc/` (ReDoc).
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

@@ -314,3 +314,20 @@ class RoutePlanAPITests(APITestCase):
         )
         self.assertEqual(r503.status_code, 503)
         self.assertEqual(r503.json()["error"], "routing_provider_unavailable")
+
+    def test_openapi_schema_swagger_and_redoc_endpoints(self) -> None:
+        schema_resp = self.client.get("/api/schema/?format=json")
+        self.assertEqual(schema_resp.status_code, 200)
+        schema = schema_resp.json()
+        self.assertTrue(schema["openapi"].startswith("3.0"))
+        self.assertIn("/api/v1/route-plan/", schema["paths"])
+        self.assertIn("/api/v1/route-plan/map/", schema["paths"])
+        self.assertIn("/api/v1/health/", schema["paths"])
+
+        docs_resp = self.client.get("/api/docs/")
+        self.assertEqual(docs_resp.status_code, 200)
+        self.assertIn(b"swagger-ui", docs_resp.content.lower())
+
+        redoc_resp = self.client.get("/api/redoc/")
+        self.assertEqual(redoc_resp.status_code, 200)
+        self.assertIn(b"redoc", redoc_resp.content.lower())
