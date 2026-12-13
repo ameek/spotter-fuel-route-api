@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "drf_spectacular",
     "fuelroute",
 ]
 
@@ -129,11 +130,27 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
         "anon": API_THROTTLE_RATE,
+    },
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Spotter Fuel-Optimized Route API",
+    "DESCRIPTION": (
+        "Computes US driving routes (500-mile max range, 10 MPG) and cost-optimal fuel stops "
+        "from offline-geocoded OPIS truckstop prices using at most one external routing call per "
+        "uncached route and zero on cached repeats."
+    ),
+    "VERSION": "1.2.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SWAGGER_UI_SETTINGS": {
+        "deepLinking": True,
+        "displayRequestDuration": True,
     },
 }
 

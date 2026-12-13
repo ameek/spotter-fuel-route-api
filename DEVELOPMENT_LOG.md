@@ -412,6 +412,30 @@ docker compose down -v
 
 ---
 
+## Step 9: OpenAPI 3.0 Schema & Swagger UI / ReDoc Integration (2026-12-13, Dhaka)
+
+**Goal:** Add interactive OpenAPI 3.0 documentation (Swagger UI and ReDoc) via `drf-spectacular` so reviewers and demo viewers can test endpoints directly in the browser alongside Postman.
+
+**What was done:**
+- Installed `drf-spectacular==0.30.0` (pinned in `requirements.txt`) and registered `"drf_spectacular"` + `DEFAULT_SCHEMA_CLASS = "drf_spectacular.openapi.AutoSchema"` in `spotter_fuel/settings.py`.
+- Added explicit OpenAPI response/error serializers in `fuelroute/serializers.py` and `@extend_schema` annotations with preset request examples (`New York -> Los Angeles`, `Chicago -> Denver`, `Dallas -> Houston`) in `fuelroute/views.py`.
+- Mounted `/api/schema/`, `/api/docs/` (Swagger UI), and `/api/redoc/` in `spotter_fuel/urls.py`, updated `README.md`, and added `test_openapi_schema_swagger_and_redoc_endpoints` to `tests/test_api.py`.
+
+**Why this approach:**
+- `drf-spectacular` generates a standards-compliant OpenAPI 3.0.3 schema cleanly from DRF views and serializers without altering runtime JSON serialization overhead (response serializers are used strictly for schema generation).
+
+**Commands run:**
+```bash
+.venv/bin/python manage.py spectacular --validate --fail-on-warn
+.venv/bin/python manage.py test -v 2
+```
+
+**Result / evidence:**
+- OpenAPI schema validated with 0 warnings.
+- All 28 automated tests passed, and Docker Compose served `/api/docs/`, `/api/redoc/`, and `/api/schema/` with HTTP 200.
+
+---
+
 ## System-Design Talking Points
 
 ### 1. Architecture & Component Responsibilities

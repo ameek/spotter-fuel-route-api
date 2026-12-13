@@ -50,7 +50,12 @@ python manage.py runserver
 
 ## API Reference
 
-Import [`postman/Spotter_Fuel_Route.postman_collection.json`](postman/Spotter_Fuel_Route.postman_collection.json) into Postman (uses `{{base_url}}`, defaulting to `http://localhost:8000`).
+Interactive API docs & OpenAPI schema are available once the server is running:
+- **Swagger UI:** [`http://localhost:8000/api/docs/`](http://localhost:8000/api/docs/)
+- **ReDoc:** [`http://localhost:8000/api/redoc/`](http://localhost:8000/api/redoc/)
+- **OpenAPI 3.0 Schema:** [`http://localhost:8000/api/schema/`](http://localhost:8000/api/schema/)
+
+Or import [`postman/Spotter_Fuel_Route.postman_collection.json`](postman/Spotter_Fuel_Route.postman_collection.json) into Postman (uses `{{base_url}}`, defaulting to `http://localhost:8000`).
 
 ### 1. Plan Route & Fuel Stops
 - **`POST /api/v1/route-plan/`** (JSON body)
@@ -225,7 +230,7 @@ Uncached latency is dominated by the external routing API (~1.3–1.9 s for cros
 ```bash
 python manage.py test -v 2
 ```
-Runs 27 unit and mocked DRF API tests (`tests/test_csv_loader.py`, `tests/test_geometry_and_corridor.py`, `tests/test_fuel_planner.py`, `tests/test_api.py`) in ~0.11 s with zero network calls.
+Runs 28 unit and mocked DRF API tests (`tests/test_csv_loader.py`, `tests/test_geometry_and_corridor.py`, `tests/test_fuel_planner.py`, `tests/test_api.py`) in ~0.11 s with zero network calls.
 
 ---
 
